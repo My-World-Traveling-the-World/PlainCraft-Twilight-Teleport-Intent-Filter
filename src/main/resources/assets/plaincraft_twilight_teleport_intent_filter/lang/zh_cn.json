@@ -1,0 +1,4 @@
+{
+  "plaincraft.twilightteleport.prewarming": "正在准备传送地点：%s/%s 个区块",
+  "plaincraft.twilightteleport.prewarm_timeout": "传送地点准备超时，本次传送已取消。"
+}

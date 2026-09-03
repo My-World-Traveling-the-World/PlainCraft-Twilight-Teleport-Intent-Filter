@@ -1,0 +1,4 @@
+{
+  "plaincraft.twilightteleport.prewarming": "Preparing teleport destination: %s/%s chunks",
+  "plaincraft.twilightteleport.prewarm_timeout": "Preparing the teleport destination timed out. This teleport was cancelled."
+}

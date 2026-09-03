@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "plaincraft_twilight_teleport_intent_filter",
+  "version": "${version}",
+  "name": "PlainCraft Twilight Teleport Intent Filter",
+  "description": "Filters accidental TwilightTeleport cinematics and prepares intentional distant destinations before the native animation begins.",
+  "authors": ["Plain Craft"],
+  "environment": "*",
+  "entrypoints": {
+    "main": ["local.plaincraft.twilightteleportintent.TwilightTeleportIntentFilter"],
+    "client": ["local.plaincraft.twilightteleportintent.TeleportStreamingPriorityClient"]
+  },
+  "mixins": ["plaincraft-twilight-teleport-intent-filter.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.16.10",
+    "fabric-api": "*",
+    "minecraft": "1.21.1",
+    "java": ">=21",
+    "twilightteleport": ">=0.1.1"
+  }
+}
