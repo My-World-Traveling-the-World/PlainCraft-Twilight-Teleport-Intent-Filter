@@ -16,7 +16,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(value = PendingTeleportManager.class, remap = false)
 public abstract class PendingTeleportPriorityMixin {
-    @Inject(method = "performDeferredTeleport", at = @At("HEAD"), cancellable = true, remap = false)
+    @Inject(method = "performDeferredTeleport", at = @At("HEAD"), cancellable = true, remap = false, require = 0)
     private static void plaincraft$waitForStrictDestinationReadiness(
             ServerPlayer player,
             @Coerce Object session,
@@ -35,7 +35,7 @@ public abstract class PendingTeleportPriorityMixin {
         callbackInfo.cancel();
     }
 
-    @Inject(method = "tick", at = @At("HEAD"), remap = false)
+    @Inject(method = "tick", at = @At("HEAD"), remap = false, require = 0)
     private static void plaincraft$enforceWallClockDeadline(
             MinecraftServer server,
             CallbackInfo callbackInfo

@@ -16,7 +16,12 @@ public abstract class TeleportCameraControllerMixin {
     @Shadow
     private static java.util.UUID activeNetworkSessionId;
 
-    @Inject(method = "startNetworked", at = @At("HEAD"), remap = false)
+    // 2026-10-31：这些注入都打在 TwilightTeleport 的内部方法上。统一补 require = 0，
+    // 免得对方一次改名就把整个客户端打成启动崩溃（原先继承 mixins.json 的
+    // defaultRequire = 1，方法名一变就是 InvalidInjectionException 硬崩）。
+    // 目标缺失不再崩，但也**不是静默**：TeleportStreamingPriorityClient 启动时按名字
+    // 反射核对下面这几个目标，缺哪个就打一行 INFO 日志。
+    @Inject(method = "startNetworked", at = @At("HEAD"), remap = false, require = 0)
     private static void plaincraft$armStreamingPriority(
             java.util.UUID sessionId,
             int departureTicks,
@@ -29,7 +34,8 @@ public abstract class TeleportCameraControllerMixin {
     @Inject(
             method = "isDestinationLoadAndRenderComplete",
             at = @At("RETURN"),
-            remap = false
+            remap = false,
+            require = 0
     )
     private static void plaincraft$startPostArrivalStabilityAfterNativeRenderReady(
             Minecraft minecraft,
@@ -49,7 +55,7 @@ public abstract class TeleportCameraControllerMixin {
      * rebuild immediately; the normal server session still owns cleanup and
      * observer effects.
      */
-    @Inject(method = "finishRenderWait", at = @At("TAIL"), remap = false)
+    @Inject(method = "finishRenderWait", at = @At("TAIL"), remap = false, require = 0)
     private static void plaincraft$avoidBlackScreenAfterRenderReady(CallbackInfo callbackInfo) {
         java.util.UUID sessionId = activeNetworkSessionId;
         if (sessionId == null) {
@@ -62,7 +68,7 @@ public abstract class TeleportCameraControllerMixin {
         );
     }
 
-    @Inject(method = "onNetworkClear", at = @At("TAIL"), remap = false)
+    @Inject(method = "onNetworkClear", at = @At("TAIL"), remap = false, require = 0)
     private static void plaincraft$releasePriorityForCancelledNetworkSession(
             java.util.UUID sessionId,
             CallbackInfo callbackInfo
@@ -70,7 +76,7 @@ public abstract class TeleportCameraControllerMixin {
         TeleportStreamingPriorityGate.onNetworkSessionCleared();
     }
 
-    @Inject(method = "cancel", at = @At("TAIL"), remap = false)
+    @Inject(method = "cancel", at = @At("TAIL"), remap = false, require = 0)
     private static void plaincraft$releasePriorityForClientCancellation(CallbackInfo callbackInfo) {
         TeleportStreamingPriorityGate.onNetworkSessionCleared();
     }

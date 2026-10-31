@@ -30,7 +30,7 @@ public abstract class PendingTeleportManagerMixin {
      */
     @Shadow @Final private static Map<UUID, ?> SESSIONS;
 
-    @Inject(method = "interceptExternalTeleport", at = @At("HEAD"), cancellable = true, remap = false)
+    @Inject(method = "interceptExternalTeleport", at = @At("HEAD"), cancellable = true, remap = false, require = 0)
     private static void plaincraft$ignorePositionCorrectionCinematics(
             ServerPlayer player,
             ServerLevel destinationLevel,

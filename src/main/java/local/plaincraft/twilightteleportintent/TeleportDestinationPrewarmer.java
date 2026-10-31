@@ -232,7 +232,14 @@ public final class TeleportDestinationPrewarmer {
         }
         boolean nativeStarted;
         try {
-            nativeStarted = PendingTeleportManager.interceptExternalTeleport(
+            // Reflective bridge instead of a direct call:
+            // the TwilightTeleport jar is consumed via compileOnly (Loom 1.17.17 jar vs our
+            // 1.16.3 toolchain), so it is NOT remapped and its signature still mentions the
+            // intermediary names class_3222 / class_3218. A direct call therefore fails to
+            // compile with "ServerPlayer cannot be converted to class_3222".
+            // At runtime both mods are remapped consistently, so the reflective lookup
+            // resolves the real method. See TwilightTeleportNativeBridge.
+            nativeStarted = TwilightTeleportNativeBridge.interceptExternalTeleport(
                     player,
                     pending.level,
                     pending.destinationX,

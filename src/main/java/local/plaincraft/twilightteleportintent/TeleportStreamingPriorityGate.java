@@ -39,13 +39,10 @@ public final class TeleportStreamingPriorityGate {
     private static int lastSodiumWaiting = -1;
     private static int lastReady = -1;
     private static volatile boolean recoveryActive;
-    private static volatile boolean vssRecenterApplied;
     private static int recoveryTicks;
     private static int recoveryReadyColumns;
-    private static volatile boolean vssRecenterPending;
-    private static volatile boolean vssAbortPending;
-    private static volatile int vssRecenterChunkX;
-    private static volatile int vssRecenterChunkZ;
+    private static long recoveryBaselineColumns = -1L;
+    private static boolean recoveryVssSession;
     private static volatile int requestedVoxyThreads = -1;
     private static volatile int restoreVoxyThreads = 8;
     private static volatile boolean voxyThreadCountCaptured;
@@ -62,9 +59,6 @@ public final class TeleportStreamingPriorityGate {
         boolean continuingCycle = active || recoveryActive;
         active = false;
         recoveryActive = false;
-        vssRecenterPending = false;
-        vssAbortPending = true;
-        vssRecenterApplied = false;
         active = true;
         phase = Phase.ARMED;
         destinationLevel = null;
@@ -79,9 +73,15 @@ public final class TeleportStreamingPriorityGate {
         if (!continuingCycle) {
             voxyThreadCountCaptured = false;
         }
+        // 让 VSS 停手：LodRequestManager.tick() 与 ClientColumnProcessor 都检查
+        // LodHoldGate.lodPaused()，一个 hold 同时停掉申报与解码。这取代了原来那两个
+        // @Pseudo(dev.vox.lss...) Mixin —— 它们的目标类在本实例根本不存在，从未生效。
+        VssLodHoldBridge.hold();
         pauseVoxy();
         TwilightTeleportIntentFilter.LOGGER.info(
-                "Teleport streaming priority armed: VSS requests paused and Voxy service workers suspended until the real core and Sodium builds are stable."
+                "Teleport streaming priority armed: VSS LOD hold '{}' taken (streaming and decoding paused) "
+                        + "and Voxy service workers suspended until the real core and Sodium builds are stable.",
+                VssLodHoldBridge.HOLD_REASON
         );
     }
 
@@ -213,41 +213,20 @@ public final class TeleportStreamingPriorityGate {
         }
     }
 
-    public static boolean hasPendingVssRecenter() {
-        return vssRecenterPending;
-    }
+    // 2026-10-31：「VSS 重中心化」这套残留逻辑已删除。
+    //
+    // 原来这里有 hasPendingVssRecenter / consumeVssAbortPending / consumeVssRecenter /
+    // onVssRecenterApplied / onVssColumnReady 五个入口，全部只由那两个 @Pseudo 指向
+    // dev.vox.lss 的 Mixin 调用。本实例没有 dev.vox.lss，Mixin 静默跳过，于是：
+    //   - vssRecenterPending 永远挂着没人消费；
+    //   - vssRecenterApplied 永远是 false，onVssColumnReady 的计数永远是 0；
+    //   - tickRecovery 因此每次传送都跑满 RECOVERY_TIMEOUT_TICKS = 80 tick（4 秒）。
+    // 暂停改用 LodHoldGate 之后这些状态没有存在意义；重中心化交给 VSS 内建的
+    // TeleportPriorityGate，本模组不再自己实现。
 
-    /**
-     * Lets the VSS request mixin cancel work that was already submitted for the
-     * old player position. Pausing its tick alone leaves those requests running
-     * on the integrated/dedicated server during the real-chunk foreground window.
-     */
-    public static boolean consumeVssAbortPending() {
-        if (!vssAbortPending) {
-            return false;
-        }
-        vssAbortPending = false;
-        return true;
-    }
-
-    public static VssRecenterRequest consumeVssRecenter() {
-        if (active || !vssRecenterPending) {
-            return null;
-        }
-        vssRecenterPending = false;
-        return new VssRecenterRequest(vssRecenterChunkX, vssRecenterChunkZ);
-    }
-
-    public static void onVssRecenterApplied() {
-        if (recoveryActive) {
-            vssRecenterApplied = true;
-        }
-    }
-
-    public static void onVssColumnReady() {
-        if (recoveryActive && vssRecenterApplied) {
-            ++recoveryReadyColumns;
-        }
+    /** 恢复窗口内累计「新收到」的 VSS 列数，用于日志与提前结束判定。 */
+    static int recoveryReadyColumns() {
+        return recoveryReadyColumns;
     }
 
     static boolean shouldReleaseRenderedCore(
@@ -309,22 +288,19 @@ public final class TeleportStreamingPriorityGate {
             return;
         }
         boolean streamCompleted = phase == Phase.STREAMING;
-        if (streamCompleted) {
-            vssRecenterChunkX = centerChunkX;
-            vssRecenterChunkZ = centerChunkZ;
-            vssRecenterPending = true;
-            vssRecenterApplied = false;
-        }
         active = false;
         phase = Phase.IDLE;
         destinationLevel = null;
+        // 无论走哪条出口（正常释放/超时/世界不可用/网络会话取消）都必须解除 VSS hold，
+        // 否则 LOD 会一直停到 LodHoldGate 自己的 MAX_HOLD_MILLIS（60 秒）自愈为止。
+        VssLodHoldBridge.release();
         if (streamCompleted) {
             beginRecovery();
         } else {
             restoreVoxy("no-stream-target");
         }
         TwilightTeleportIntentFilter.LOGGER.info(
-                "Teleport streaming priority released: reason={}, ready={}/{}, maxReady={}, core={}/{}, Sodium={}/{}, renderIdle={}; VSS recenter queued and staged Voxy recovery started.",
+                "Teleport streaming priority released: reason={}, ready={}/{}, maxReady={}, core={}/{}, Sodium={}/{}, renderIdle={}; VSS LOD hold '{}' released, staged Voxy recovery started.",
                 reason,
                 lastReady,
                 REQUIRED_REAL_CHUNKS,
@@ -333,7 +309,8 @@ public final class TeleportStreamingPriorityGate {
                 REQUIRED_CORE_CHUNKS,
                 lastSodiumActive,
                 lastSodiumWaiting,
-                renderIdleTicks
+                renderIdleTicks,
+                VssLodHoldBridge.HOLD_REASON
         );
     }
 
@@ -341,13 +318,22 @@ public final class TeleportStreamingPriorityGate {
         recoveryActive = true;
         recoveryTicks = 0;
         recoveryReadyColumns = 0;
-        requestVoxyThreads(Math.min(RECOVERY_VOXY_THREADS, restoreThreadCount()));
+        // 恢复窗口的判据换成 VSS 的公开计数：hold 已在 finish() 里解除，从现在起到达的
+        // 列就是「传送完成后新拉到的 LOD」。以前这里等的是 Mixin 回调，而那个 Mixin
+        // 指向不存在的 dev.vox.lss，计数恒为 0，于是每次都跑满 80 tick。
+        recoveryBaselineColumns = VssLodHoldBridge.columnsReceived();
+        recoveryVssSession = VssLodHoldBridge.sessionActive();
+        int workers = Math.min(RECOVERY_VOXY_THREADS, restoreThreadCount());
+        requestVoxyThreads(workers);
         TwilightTeleportIntentFilter.LOGGER.info(
-                "Teleport background recovery started: Voxy workers={}, waiting for {} nearby VSS completions after at least {} ticks; timeout={} ticks.",
-                Math.min(RECOVERY_VOXY_THREADS, restoreThreadCount()),
+                "Teleport background recovery started: Voxy workers={}, waiting for {} new VSS columns "
+                        + "(baseline={}) after at least {} ticks; timeout={} ticks, VSS session={}.",
+                workers,
                 RECOVERY_READY_COLUMNS,
+                recoveryBaselineColumns,
                 RECOVERY_MIN_TICKS,
-                RECOVERY_TIMEOUT_TICKS
+                RECOVERY_TIMEOUT_TICKS,
+                recoveryVssSession
         );
     }
 
@@ -356,7 +342,21 @@ public final class TeleportStreamingPriorityGate {
             return;
         }
         ++recoveryTicks;
-        if (recoveryTicks >= RECOVERY_MIN_TICKS && recoveryReadyColumns >= RECOVERY_READY_COLUMNS) {
+        if (recoveryTicks < RECOVERY_MIN_TICKS) {
+            return;
+        }
+        if (!recoveryVssSession) {
+            // 没有活动的 VSS 会话（未安装，或服务端没开 LOD）：再等也不会来列，按最短窗口
+            // 结束恢复，不再空耗完整的 80 tick 超时。
+            finishRecovery("near-lod-ready-no-vss-session");
+            return;
+        }
+        long received = VssLodHoldBridge.columnsReceived();
+        if (received >= 0L && recoveryBaselineColumns >= 0L) {
+            long delta = received - recoveryBaselineColumns;
+            recoveryReadyColumns = (int) Math.max(0L, Math.min(Integer.MAX_VALUE, delta));
+        }
+        if (recoveryReadyColumns >= RECOVERY_READY_COLUMNS) {
             finishRecovery("near-lod-ready");
         } else if (recoveryTicks >= RECOVERY_TIMEOUT_TICKS) {
             finishRecovery("recovery-timeout");
@@ -370,7 +370,7 @@ public final class TeleportStreamingPriorityGate {
         recoveryActive = false;
         restoreVoxy(reason);
         TwilightTeleportIntentFilter.LOGGER.info(
-                "Teleport background recovery completed: reason={}, ticks={}, VSS ready columns={}, Voxy workers={}.",
+                "Teleport background recovery completed: reason={}, ticks={}, new VSS columns={}, Voxy workers={}.",
                 reason,
                 recoveryTicks,
                 recoveryReadyColumns,
@@ -516,8 +516,5 @@ public final class TeleportStreamingPriorityGate {
         IDLE,
         ARMED,
         STREAMING
-    }
-
-    public record VssRecenterRequest(int chunkX, int chunkZ) {
     }
 }
