@@ -1,5 +1,5 @@
 plugins {
-    id 'fabric-loom' version '1.17.17'
+    id 'fabric-loom' version '1.16.3'
     id 'maven-publish'
 }
 
@@ -12,12 +12,62 @@ repositories {
     maven { url = 'https://maven.fabricmc.net/' }
 }
 
+def instanceMods = file('D:/minecraft/Plain Craft Launcher 2/.minecraft/versions/【云游四海】WAYFARING/mods')
+def mcCache = new File(gradle.gradleUserHomeDir, 'caches/fabric-loom/minecraftMaven/net/minecraft')
+def loomSuffix = '1.21.1-loom.mappings.1_21_1.layered+hash.2198-v2.jar'
+
 dependencies {
     minecraft "com.mojang:minecraft:${project.minecraft_version}"
     mappings loom.officialMojangMappings()
     modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
     modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
-    modImplementation files('libs/TwilightTeleport-0.1.1+fabric1.21.1.jar')
+
+    // TwilightTeleport jar comes from the live instance.
+    // The original config pointed at libs/TwilightTeleport-0.1.1+...jar which does not exist,
+    // making ModConfigurationRemapper fail with "Failed to compute checksum".
+    //
+    // compileOnly (not modImplementation): that jar was built with Loom 1.17.17 while this
+    // project uses 1.16.3, so the mod channel rejects it ("Mod was built with a newer
+    // version of Loom"). Only its classes are needed for compile-time symbol resolution.
+    compileOnly files(fileTree(instanceMods) { include 'TwilightTeleport-*.jar' }.singleFile)
+
+    // Two extra Minecraft artifacts are required on the compile classpath:
+    //
+    //  1. merged (named)       -- this project's own source calls NAMED methods such as
+    //                             MinecraftServer.getTickCount() / getPlayerList(), which
+    //                             the client-only jar Loom adds by default cannot resolve
+    //                             for server-side types.
+    //  2. merged-intermediary  -- TwilightTeleport was compiled against INTERMEDIARY names,
+    //                             so its PendingTeleportManager.interceptExternalTeleport
+    //                             signature mentions class_3222. Without this, javac reports
+    //                             "cannot access class_3222 / no class file for
+    //                             net.minecraft.class_3222".
+    //
+    // Both are taken straight from the Loom cache so the build stays offline-capable.
+    // NOTE: we deliberately add ONLY the named merged jar.
+    // Adding the merged-INTERMEDIARY jar as well makes javac see two distinct types for
+    // the same class (ServerPlayer vs class_3222) and it then refuses the assignment
+    // "ServerPlayer cannot be converted to class_3222".
+    // The intermediary references coming from the TwilightTeleport jar are handled in
+    // source via reflection instead (see TeleportDestinationPrewarmer).
+    def mergedNamed = findCachedJar(mcCache, 'minecraft-merged-' + loomSuffix)
+    if (mergedNamed != null) {
+        compileOnly files(mergedNamed)
+    }
+}
+
+/** Finds one file under root whose name matches exactly, or returns null. */
+static File findCachedJar(File root, String fileName) {
+    if (root == null || !root.exists()) {
+        return null
+    }
+    File found = null
+    root.eachFileRecurse { f ->
+        if (found == null && f.isFile() && f.name == fileName) {
+            found = f
+        }
+    }
+    return found
 }
 
 processResources {
