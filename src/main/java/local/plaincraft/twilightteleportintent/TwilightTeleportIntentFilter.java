@@ -12,6 +12,8 @@ public final class TwilightTeleportIntentFilter implements ModInitializer {
 
     @Override
     public void onInitialize() {
+        // 以 RoadWeaver 标准 API 暴露「传送预热进行中」状态（替代 c2me QoS 的硬编码反射）。
+        RoadWeaverLoadSignals.register();
         PayloadTypeRegistry.playS2C().register(
                 TeleportPrewarmStatePayload.TYPE,
                 TeleportPrewarmStatePayload.CODEC
